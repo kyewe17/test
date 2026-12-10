@@ -31,29 +31,23 @@ with st.sidebar:
 
     st.subheader("Timeline")
     c1, c2 = st.columns(2)
-    current_age = c1.number_input("Current age", min_value=20, max_value=70, value=45, step=1)
-    cpf_life_start_age = c1.number_input(
-        "CPF LIFE start age", min_value=55, max_value=75, value=65, step=1
-    )
+    current_age = c1.number_input("Current age", min_value=20, max_value=70, value=44, step=1)
     target_retirement_age = c2.number_input(
         "Target retirement age",
         min_value=current_age,
         max_value=75,
-        value=62,
+        value=max(current_age, 45),
         step=1,
     )
     target_end_age = c2.number_input(
         "Target end age",
         min_value=target_retirement_age,
         max_value=105,
-        value=90,
+        value=max(target_retirement_age, 100),
         step=1,
     )
 
     st.subheader("Assets & liabilities")
-    current_cpf_amount = st.number_input(
-        "Current CPF amount", value=180_000, step=1_000, help="Excluded from investable portfolio."
-    )
     current_investment_portfolio = st.number_input(
         "Current investment portfolio", value=1_500_000, step=1_000
     )
@@ -70,6 +64,36 @@ with st.sidebar:
         "Mortgage end year (calendar year)", value=2038, step=1
     )
 
+    st.subheader("CPF")
+    cpf_life_start_age = st.number_input(
+        "CPF LIFE start age", min_value=55, max_value=75, value=65, step=1
+    )
+    cpf_col1, cpf_col2 = st.columns(2)
+    current_cpf_oa = cpf_col1.number_input(
+        "Current CPF OA", value=52_279, step=1_000,
+        disabled=current_age > 55,
+        help="Ordinary Account balance. Disabled if above age 55."
+    )
+    current_cpf_sa = cpf_col2.number_input(
+        "Current CPF SA", value=108_189, step=1_000,
+        disabled=current_age > 55,
+        help="Special Account balance. Disabled if above age 55."
+    )
+    current_cpf_ra = st.number_input(
+        "Current CPF RA", value=0, step=1_000,
+        help="Retirement Account balance (typically 0 if below age 55)."
+    )
+    st.markdown("**EFRS (Enhanced Retirement Sum)**")
+    EFRS_GROWTH_RATE = 0.035  # Estimated annual EFRS increment rate
+    CURRENT_EFRS = 440_800  # EFRS for 2026
+    years_to_55 = max(55 - current_age, 0)
+    estimated_efrs_55 = CURRENT_EFRS * ((1 + EFRS_GROWTH_RATE) ** years_to_55)
+    st.caption(
+        f"Current EFRS (2026): S${CURRENT_EFRS:,.0f}  |  "
+        f"Estimated EFRS at age 55 (3.5% p.a. growth): S${estimated_efrs_55:,.0f}"
+    )
+
+
     st.subheader("Returns & inflation")
     return_pre_retirement = (
         st.number_input("Investment return before retirement (% p.a.)", value=6.0, step=0.1) / 100.0
@@ -85,13 +109,172 @@ with st.sidebar:
     annual_living_expenses = st.number_input(
         "Annual living expenses in retirement (today's dollars)", value=60_000, step=1_000
     )
-    cpf_life_monthly_payout = st.number_input(
-        "CPF LIFE monthly payout estimate", value=2_200, step=100
-    )
 
 # ---------------------------------------------------------------------------
 # Year-by-year simulation
 # ---------------------------------------------------------------------------
+OA_RATE = 0.026   # CPF Ordinary Account interest rate
+SA_RATE = 0.040   # CPF Special Account interest rate
+RA_RATE = 0.040   # CPF Retirement Account interest rate (age 55 → CPF LIFE start)
+
+# CPF LIFE payout table — Male (reference data: enrolment amount → monthly payout)
+CPF_LIFE_MALE_PAYOUT = [
+    (0, 0),
+    (80000, 480),
+    (85000, 510),
+    (90000, 530),
+    (100000, 590),
+    (105000, 610),
+    (110000, 640),
+    (115000, 670),
+    (120000, 690),
+    (125000, 720),
+    (130000, 740),
+    (135000, 770),
+    (140000, 800),
+    (145000, 820),
+    (150000, 850),
+    (155000, 880),
+    (160000, 900),
+    (165000, 930),
+    (170000, 950),
+    (175000, 980),
+    (180000, 1010),
+    (185000, 1030),
+    (190000, 1060),
+    (195000, 1080),
+    (200000, 1110),
+    (205000, 1130),
+    (210000, 1160),
+    (215000, 1190),
+    (220000, 1210),
+    (225000, 1240),
+    (230000, 1260),
+    (235000, 1290),
+    (240000, 1320),
+    (245000, 1340),
+    (250000, 1370),
+    (255000, 1390),
+    (260000, 1420),
+    (265000, 1450),
+    (270000, 1470),
+    (275000, 1500),
+    (280000, 1520),
+    (285000, 1550),
+    (290000, 1580),
+    (295000, 1600),
+    (300000, 1630),
+    (305000, 1650),
+    (310000, 1680),
+    (315000, 1700),
+    (320000, 1730),
+    (325000, 1760),
+    (330000, 1780),
+    (335000, 1810),
+    (340000, 1830),
+    (345000, 1860),
+    (350000, 1890),
+    (355000, 1910),
+    (360000, 1940),
+    (365000, 1960),
+    (370000, 1990),
+    (375000, 2010),
+    (380000, 2040),
+    (385000, 2070),
+    (390000, 2090),
+    (395000, 2120),
+    (400000, 2140),
+    (405000, 2170),
+    (410000, 2200),
+    (415000, 2220),
+    (420000, 2250),
+    (425000, 2270),
+    (430000, 2300),
+    (435000, 2330),
+    (500000, 2680),
+    (550000, 2940),
+    (600000, 3200),
+    (650000, 3470),
+    (700000, 3730),
+    (750000, 3990),
+    (800000, 4250),
+    (850000, 4510),
+    (900000, 4770),
+    (950000, 5030),
+    (1000000, 5290),
+    (1050000, 5550),
+    (1100000, 5810),
+    (1150000, 6070),
+    (1200000, 6330),
+]
+
+
+def lookup_cpf_life_payout(enrolment_amount: float) -> float:
+    """Estimate monthly CPF LIFE payout (male) from enrolment amount via table lookup.
+
+    Returns 0 if enrolment amount <= 0, clamps to the last table entry if above
+    the maximum, and linearly interpolates between bracketing entries otherwise.
+    """
+    if enrolment_amount <= 0:
+        return 0.0
+
+    amounts = [row[0] for row in CPF_LIFE_MALE_PAYOUT]
+    payouts = [row[1] for row in CPF_LIFE_MALE_PAYOUT]
+
+    if enrolment_amount >= amounts[-1]:
+        return float(payouts[-1])
+
+    # Find bracketing entries
+    for i in range(len(amounts) - 1):
+        if amounts[i] <= enrolment_amount <= amounts[i + 1]:
+            a0, a1 = amounts[i], amounts[i + 1]
+            p0, p1 = payouts[i], payouts[i + 1]
+            if a1 == a0:
+                return float(p0)
+            t = (enrolment_amount - a0) / (a1 - a0)
+            return p0 + t * (p1 - p0)
+
+    return 0.0
+
+
+def compute_ra_at_cpf_life_start(
+    current_age: int,
+    cpf_life_start_age: int,
+    current_cpf_oa: float,
+    current_cpf_sa: float,
+    current_cpf_ra: float,
+    efrs_amount: float,
+) -> float:
+    """Pre-compute CPF RA balance at the start of CPF LIFE payout age.
+
+    Mirrors the CPF logic inside simulate() but runs independently of the
+    investable portfolio so the RA value can be used to derive the monthly
+    CPF LIFE payout before the main loop begins.
+    """
+    oa_balance = current_cpf_oa
+    sa_balance = current_cpf_sa
+    ra_balance = current_cpf_ra
+
+    for age in range(current_age, cpf_life_start_age + 1):
+        if age < 55:
+            oa_balance = oa_balance * (1 + OA_RATE)
+            sa_balance = sa_balance * (1 + SA_RATE)
+        elif age == 55:
+            oa_sa_total = oa_balance + sa_balance
+            if oa_sa_total > efrs_amount:
+                ra_balance = efrs_amount
+                oa_balance = oa_sa_total - efrs_amount
+                sa_balance = 0.0
+            else:
+                ra_balance = oa_sa_total + ra_balance
+                oa_balance = 0.0
+                sa_balance = 0.0
+        elif age <= cpf_life_start_age:
+            ra_balance = ra_balance * (1 + RA_RATE)
+
+    return ra_balance
+
+
 def simulate(
     current_age,
     target_retirement_age,
@@ -107,6 +290,10 @@ def simulate(
     expected_inflation,
     annual_living_expenses,
     cpf_life_monthly_payout,
+    current_cpf_oa,
+    current_cpf_sa,
+    current_cpf_ra,
+    efrs_amount,
 ):
     start_year = dt.date.today().year
     ages = list(range(current_age, target_end_age + 1))
@@ -131,6 +318,12 @@ def simulate(
     rows = []
     total_cpf_income = 0.0
     depleted_age = None
+
+    # CPF account balances (tracked separately from investable portfolio)
+    oa_balance = current_cpf_oa
+    sa_balance = current_cpf_sa
+    ra_balance = current_cpf_ra
+    ra_at_cpf_life_start = None
 
     for age in ages:
         year = start_year + (age - current_age)
@@ -162,6 +355,39 @@ def simulate(
         if age < target_retirement_age:
             living_expenses = 0.0
 
+        # --- CPF account interest & RA creation ---
+        # Record start-of-year balances for reporting
+        oa_start = oa_balance
+        sa_start = sa_balance
+        ra_start = ra_balance
+
+        if age < 55:
+            # OA compounds at 2.5%, SA compounds at 4%
+            oa_balance = oa_balance * (1 + OA_RATE)
+            sa_balance = sa_balance * (1 + SA_RATE)
+        elif age == 55:
+            oa_sa_total = oa_balance + sa_balance
+            if oa_sa_total > efrs_amount:
+                # Overflow stays in OA, RA capped at EFRS
+                ra_balance = efrs_amount
+                oa_balance = oa_sa_total - efrs_amount
+                sa_balance = 0.0
+            else:
+                # All OA and SA go to RA
+                ra_balance = oa_sa_total + ra_balance
+                oa_balance = 0.0
+                sa_balance = 0.0
+        elif age > 55:
+            # OA compounds at 2.6% every year regardless of age
+            oa_balance = oa_balance * (1 + OA_RATE)
+            # RA compounds at 4% from age 56 up to and including CPF LIFE start age (once)
+            if age <= cpf_life_start_age:
+                ra_balance = ra_balance * (1 + RA_RATE)
+
+        # Capture RA balance at the start of the CPF LIFE payout year
+        if age == cpf_life_start_age:
+            ra_at_cpf_life_start = ra_balance
+
         portfolio_end = portfolio + return_amount - net_withdrawal - mortgage_payment
 
         rows.append(
@@ -170,7 +396,10 @@ def simulate(
                 "Year": year,
                 "Portfolio Start": portfolio,
                 "Return": return_amount,
-                "CPF Income": cpf_income,
+                "CPF Life Income": cpf_income,
+                "CPF OA": oa_start,
+                "CPF SA": sa_start,
+                "CPF RA": ra_start,
                 "Living Expenses": living_expenses,
                 "Net Withdrawal": net_withdrawal,
                 "Mortgage Payment": mortgage_payment,
@@ -200,11 +429,23 @@ def simulate(
     metrics = {
         "portfolio_at_retirement": portfolio_at_retirement,
         "total_cpf_income": total_cpf_income,
+        "ra_at_cpf_life_start": ra_at_cpf_life_start,
         "status": status,
         "depleted_age": depleted_age,
     }
     return df, metrics
 
+
+# Pre-compute CPF RA at start of CPF LIFE payout and derive monthly payout
+ra_at_cpf_life_start = compute_ra_at_cpf_life_start(
+    current_age=current_age,
+    cpf_life_start_age=cpf_life_start_age,
+    current_cpf_oa=current_cpf_oa,
+    current_cpf_sa=current_cpf_sa,
+    current_cpf_ra=current_cpf_ra,
+    efrs_amount=estimated_efrs_55,
+)
+cpf_life_monthly_payout = lookup_cpf_life_payout(ra_at_cpf_life_start)
 
 # Recompute on every input change (realtime).
 st.session_state.ladder_df, st.session_state.ladder_metrics = simulate(
@@ -222,6 +463,10 @@ st.session_state.ladder_df, st.session_state.ladder_metrics = simulate(
     expected_inflation=expected_inflation,
     annual_living_expenses=annual_living_expenses,
     cpf_life_monthly_payout=cpf_life_monthly_payout,
+    current_cpf_oa=current_cpf_oa,
+    current_cpf_sa=current_cpf_sa,
+    current_cpf_ra=current_cpf_ra,
+    efrs_amount=estimated_efrs_55,
 )
 
 df = st.session_state.ladder_df
@@ -230,7 +475,7 @@ m = st.session_state.ladder_metrics
 # ---------------------------------------------------------------------------
 # Metric row
 # ---------------------------------------------------------------------------
-col1, col2, col3 = st.columns(3)
+col1, col2, col3, col4, col5 = st.columns(5)
 col1.metric(
     "Portfolio at retirement",
     f"S${m['portfolio_at_retirement']:,.0f}",
@@ -241,7 +486,32 @@ col2.metric(
     f"S${m['total_cpf_income']:,.0f}",
     f"Age {cpf_life_start_age} → {target_end_age}",
 )
-col3.metric("Portfolio outcome", m["status"])
+col3.metric(
+    "CPF RA at start of CPF LIFE payout",
+    f"S${m['ra_at_cpf_life_start']:,.0f}" if m["ra_at_cpf_life_start"] is not None else "S$0",
+    f"Age {cpf_life_start_age}",
+)
+col4.metric(
+    "CPF LIFE Monthly Payout",
+    f"S${cpf_life_monthly_payout:,.0f}",
+    "from enrolment amount",
+)
+col5.metric("Portfolio outcome", m["status"])
+
+# ---------------------------------------------------------------------------
+# CPF LIFE Payout Reference Table — Male
+# ---------------------------------------------------------------------------
+with st.expander("CPF LIFE Payout Table — Male (Reference)"):
+    st.caption("Monthly CPF LIFE payout estimate by enrolment amount (male).")
+    cpf_life_df = pd.DataFrame(
+        CPF_LIFE_MALE_PAYOUT,
+        columns=["CPF LIFE Enrolment Amount (S$)", "Monthly Payout (S$)"],
+    )
+    st.dataframe(
+        cpf_life_df,
+        width="stretch",
+        hide_index=True,
+    )
 
 st.markdown("---")
 
